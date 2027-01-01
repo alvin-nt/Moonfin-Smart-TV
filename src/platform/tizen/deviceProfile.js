@@ -662,17 +662,16 @@ export const getJellyfinDeviceProfile = async (options = {}) => {
 		});
 	}
 
+	// Jellyfin's VideoLevel for AV1 is ffprobe's raw seq_level_idx, a 5-bit value where level 5.3
+	// is 15, level 7.3 is 23, and files in the wild also carry reserved values such as 31. That
+	// number is not a limit of the TV's decoder: Samsung's AV1 decoder plays 4K AV1, and level 7.3
+	// and 31 files direct play when forced. Capping it only forced a transcode, so keep just the
+	// bit-depth limit the decoder does have.
 	if (caps.av1) {
 		codecProfiles.push({
 			Type: 'Video',
 			Codec: 'av1',
 			Conditions: [
-				{
-					Condition: 'LessThanEqual',
-					Property: 'VideoLevel',
-					Value: '15',
-					IsRequired: false
-				},
 				{
 					Condition: 'LessThanEqual',
 					Property: 'VideoBitDepth',

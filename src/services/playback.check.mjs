@@ -26,11 +26,13 @@ const STUBS = {
           state.gate = null
           await gate
         }
-        return { PlaySessionId: 'p' + ++state.plays, MediaSources: [
-          { Id: 'm', LiveStreamId: state.stream, SupportsDirectPlay: true, Container: 'ts',
-            ...(typeof state.videoDirect === 'boolean' ? { IsVideoDirect: state.videoDirect } : {}),
-            ...(state.transcodingUrl ? { TranscodingUrl: state.transcodingUrl } : {}),
-            MediaStreams: state.streams || [] }] }
+        const source = { Id: 'm', LiveStreamId: state.stream, SupportsDirectPlay: true, Container: 'ts',
+          ...(typeof state.videoDirect === 'boolean' ? { IsVideoDirect: state.videoDirect } : {}),
+          ...(state.transcodingUrl ? { TranscodingUrl: state.transcodingUrl } : {}),
+          ...(state.mediaSource || {}), MediaStreams: state.streams || [] }
+        if (typeof state.transcodeUrl === 'function') source.TranscodingUrl = state.transcodeUrl(body.DeviceProfile)
+        else if (state.transcodeUrl) source.TranscodingUrl = state.transcodeUrl
+        return { PlaySessionId: 'p' + ++state.plays, MediaSources: [source] }
       },
       reportPlaybackStart: report('start'),
       reportPlaybackProgress: report('progress'),
@@ -212,6 +214,7 @@ assert.deepEqual(offered(), ['hevc,h264'], 'a stale concurrent reply keeps the r
 // A direct route refused for another reason only sits the AV1 profile out of that fallback request.
 await playback.reportStop(1)
 state.videoDirect = false
+state.transcodingUrl = 'http://server/Videos/m/master.m3u8?VideoCodec=hevc,h264'
 await movie()
 await movie({ directRefused: true })
 assert.deepEqual(offered(), ['hevc,h264'])
@@ -251,6 +254,40 @@ state.stream = 'stale-live'
 taken()
 await playback.getPlaybackInfo('channel', { isLiveTV: true, maxBitrate: 1000000, isCurrent: () => false })
 assert.ok(taken().some(([kind, id]) => kind === 'close' && id === 'stale-live'))
+
+// An AV1 source the server has to re-encode to AV1 is asked again without the AV1-only profile, so
+// the server encodes HEVC/H.264 instead, and that refusal stays for the rest of the item.
+await playback.reportStop(1)
+state.streams = [{ Type: 'Video', Codec: 'av1', Level: 31, BitDepth: 10 }]
+state.mediaSource = { SupportsDirectPlay: false, SupportsDirectStream: false }
+state.playMethod = 'Transcode'
+state.transcodeUrl = (deviceProfile) => {
+  const offersAv1 = (deviceProfile.TranscodingProfiles || []).some((entry) => String(entry.VideoCodec || '').split(',').map((codec) => codec.trim()).includes('av1'))
+  return offersAv1
+    ? '/videos/movie/master.m3u8?VideoCodec=av1&AudioCodec=ac3&AllowVideoStreamCopy=false&TranscodeReasons=VideoLevelNotSupported'
+    : '/videos/movie/master.m3u8?VideoCodec=hevc,h264&AudioCodec=ac3&TranscodeReasons=VideoLevelNotSupported'
+}
+let plays = state.plays
+const encoded = await playback.getPlaybackInfo('movie', { deviceProfile: profile })
+assert.equal(state.plays - plays, 2, 'the AV1 encode is asked again once without the AV1 profile')
+assert.deepEqual(offered(), ['hevc,h264'])
+assert.match(encoded.url, /VideoCodec=hevc/)
+plays = state.plays
+const again = await playback.getPlaybackInfo('movie', { deviceProfile: profile })
+assert.equal(state.plays - plays, 1, 'the refusal is remembered for the same item')
+assert.deepEqual(offered(), ['hevc,h264'])
+assert.match(again.url, /VideoCodec=hevc/)
+// A video-copied AV1 remux is the profile's purpose and keeps it.
+await playback.reportStop(1)
+state.transcodeUrl = () => '/videos/movie/master.m3u8?VideoCodec=av1&AudioCodec=ac3&TranscodeReasons=AudioCodecNotSupported'
+plays = state.plays
+await playback.getPlaybackInfo('movie', { deviceProfile: profile })
+assert.equal(state.plays - plays, 1, 'a copied AV1 remux keeps the AV1 profile')
+assert.deepEqual(offered(), ['hevc,h264', 'av1'])
+await playback.reportStop(1)
+state.playMethod = null
+state.mediaSource = {}
+state.transcodeUrl = null
 
 // A PGS track with a file of its own. Emby's address for it answers with an empty file, so it's asked for as .sup.
 // Silo burns one in only when it isn't drawn here.

@@ -1,7 +1,7 @@
 // Self-check of HDR output detection across direct play, audio-only remuxes and video transcodes:
 //   node src/utils/videoRange.check.mjs
 import assert from 'node:assert/strict'
-import { isHdrOutput, isVideoCopiedTranscode } from './videoRange.js'
+import { isHdrOutput, isVideoCopiedTranscode, isAv1EncodedTranscode } from './videoRange.js'
 
 const dvStream = {
 	Type: 'Video',
@@ -58,5 +58,21 @@ assert.equal(isHdrOutput(source(dvStream), true), false, 'transcode without url 
 // Plex per-stream video decision on IsVideoDirect.
 assert.equal(isHdrOutput(source(dvStream, {IsVideoDirect: true, TranscodingUrl: '/video/:/transcode/universal/start.m3u8?directStream=1'}), true), true, 'Plex copied video keeps HDR')
 assert.equal(isHdrOutput(source(dvStream, {IsVideoDirect: false, TranscodingUrl: '/video/:/transcode/universal/start.m3u8?directStream=1'}), true), false, 'Plex transcoded video drops HDR')
+
+// An AV1 source the server encodes to AV1 (instead of copying it) is flagged, so playback can
+// ask again without the AV1-only transcoding profile. A copied AV1 remux or another target codec isn't.
+const av1Stream = {Type: 'Video', Codec: 'av1', Width: 3840, Height: 2160, BitDepth: 10, BitRate: 4000000}
+const av1Encode = source(av1Stream, {
+	TranscodingUrl: '/videos/1/master.m3u8?VideoCodec=av1&AudioCodec=ac3&AllowVideoStreamCopy=false&TranscodeReasons=VideoLevelNotSupported'
+})
+assert.equal(isAv1EncodedTranscode(av1Encode), true)
+assert.equal(isAv1EncodedTranscode(source(av1Stream, {
+	TranscodingUrl: '/videos/1/master.m3u8?VideoCodec=av1&AudioCodec=ac3&TranscodeReasons=AudioCodecNotSupported'
+})), false, 'a copied AV1 remux is not an AV1 encode')
+assert.equal(isAv1EncodedTranscode(source(av1Stream, {
+	TranscodingUrl: '/videos/1/master.m3u8?VideoCodec=hevc,h264&AudioCodec=ac3&TranscodeReasons=VideoLevelNotSupported'
+})), false, 'an HEVC/H.264 transcode is not an AV1 encode')
+assert.equal(isAv1EncodedTranscode(source(av1Stream, {IsVideoDirect: false, TranscodingUrl: '/video/:/transcode/universal/start.m3u8?VideoCodec=av1'})), true)
+assert.equal(isAv1EncodedTranscode(source(av1Stream)), false, 'a transcode with no URL is not flagged')
 
 console.log('videoRange ok')

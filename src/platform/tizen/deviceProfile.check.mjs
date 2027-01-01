@@ -54,3 +54,12 @@ clearCapabilitiesCache()
 assert.equal((await getDeviceCapabilities()).av1, true)
 profile = await getJellyfinDeviceProfile()
 assert.ok(profile.TranscodingProfiles.some((entry) => entry.Container === 'mp4' && entry.VideoCodec === 'av1'))
+// AV1 levels are ffprobe's raw seq_level_idx (5.3 = 15, 7.3 = 23, reserved 31), not a decoder
+// limit: a 4K level 31 file direct plays, so only the bit-depth condition stays.
+const av1Profile = profile.CodecProfiles.find((entry) => entry.Codec === 'av1')
+assert.ok(av1Profile)
+assert.equal(av1Profile.Conditions.some((condition) => condition.Property === 'VideoLevel'), false)
+assert.deepEqual(
+	av1Profile.Conditions.filter((condition) => condition.Property === 'VideoBitDepth').map((condition) => condition.Value),
+	['10']
+)

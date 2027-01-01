@@ -659,8 +659,18 @@ const openAvplay = async (o) => {
   const isTranscode = o.playMethod === 'Transcode'
   // Opening against a playlist the server hasn't written yet errors out the whole pipeline.
   if (isTranscode && isHls) {
-    await tz.waitForHlsManifest(url)
+    const ready = await tz.waitForHlsManifest(url)
     if (mine !== gen) return
+    // A transcode that can't start answers the fMP4 init segment with an HTTP error; catch it
+    // before AVPlay opens and retries that same request until prepare times out.
+    if (ready && !o.isLive && typeof tz.probeHlsTranscode === 'function') {
+      const probed = await tz.probeHlsTranscode(url)
+      if (mine !== gen) return
+      if (probed && probed.failed) {
+        serverLogger.playback('Playback: HLS transcode failed before opening', { status: probed.status })
+        throw new Error(`HLS transcode failed (${probed.status})`)
+      }
+    }
   }
   tz.avplayOpen(url)
   applyAvDisplay()

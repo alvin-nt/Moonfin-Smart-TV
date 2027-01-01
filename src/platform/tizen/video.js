@@ -438,42 +438,89 @@ export const avplayRestore = (url, resumeMs = 0) => {
 	});
 };
 
+// Pulls one HLS resource as text, with the HTTP status so callers can tell a server error from
+// a slow or missing response. Resolves status 0 when the request fails or times out.
+const fetchHlsText = (target, timeoutMs = 5000) => new Promise((resolve) => {
+	let settled = false;
+	let timer = null;
+	const finish = (status, text) => {
+		if (settled) return;
+		settled = true;
+		if (timer) clearTimeout(timer);
+		resolve({status, text});
+	};
+	timer = setTimeout(() => finish(0, ''), timeoutMs);
+	if (typeof fetch === 'function') {
+		try {
+			fetch(target, {cache: 'no-store'})
+				.then((res) => Promise.resolve(res.text ? res.text() : '').then((text) => {
+					const status = Number(res.status);
+					finish(Number.isFinite(status) ? status : (res.ok ? 200 : 0), text);
+				}))
+				.catch(() => finish(0, ''));
+		} catch (e) {
+			finish(0, '');
+		}
+		return;
+	}
+	try {
+		const xhr = new XMLHttpRequest();
+		xhr.open('GET', target, true);
+		xhr.onload = () => finish(xhr.status, xhr.responseText || '');
+		xhr.onerror = () => finish(0, '');
+		xhr.send();
+	} catch (e) {
+		finish(0, '');
+	}
+});
+
+// Only the status of a resource is needed for the fMP4 init segment.
+const fetchHlsStatus = (target, timeoutMs = 5000) => new Promise((resolve) => {
+	let settled = false;
+	let timer = null;
+	const finish = (status) => {
+		if (settled) return;
+		settled = true;
+		if (timer) clearTimeout(timer);
+		resolve(status);
+	};
+	timer = setTimeout(() => finish(0), timeoutMs);
+	if (typeof fetch === 'function') {
+		try {
+			fetch(target, {cache: 'no-store'})
+				.then((res) => {
+					const status = Number(res.status);
+					finish(Number.isFinite(status) ? status : (res.ok === false ? 0 : 200));
+					if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
+				})
+				.catch(() => finish(0));
+		} catch (e) {
+			finish(0);
+		}
+		return;
+	}
+	try {
+		const xhr = new XMLHttpRequest();
+		xhr.open('GET', target, true);
+		xhr.onload = () => finish(xhr.status);
+		xhr.onerror = () => finish(0);
+		xhr.send();
+	} catch (e) {
+		finish(0);
+	}
+});
+
 // Opening AVPlay on a transcode playlist the server hasn't written yet fails the whole
 // pipeline, so this polls until it's there. Resolves false on a timeout and never rejects.
 export const waitForHlsManifest = (url, options = {}) => {
 	const intervalMs = options.intervalMs || 500;
 	const timeoutMs = options.timeoutMs || 15000;
 
-	const fetchText = (target) => new Promise((resolve) => {
-		// A hung request must not stall the poll loop past its deadline
-		const requestTimer = setTimeout(() => resolve(''), 5000);
-		const done = (text) => {
-			clearTimeout(requestTimer);
-			resolve(text);
-		};
-		if (typeof fetch === 'function') {
-			fetch(target, {cache: 'no-store'})
-				.then((res) => (res.ok ? res.text() : ''))
-				.then(done)
-				.catch(() => done(''));
-			return;
-		}
-		try {
-			const xhr = new XMLHttpRequest();
-			xhr.open('GET', target, true);
-			xhr.onload = () => done(xhr.status >= 200 && xhr.status < 300 ? xhr.responseText : '');
-			xhr.onerror = () => done('');
-			xhr.send();
-		} catch (e) {
-			done('');
-		}
-	});
-
 	return new Promise((resolve) => {
 		const deadline = Date.now() + timeoutMs;
 		const poll = () => {
-			fetchText(url).then((body) => {
-				if (body && body.indexOf('#EXTM3U') !== -1) {
+			fetchHlsText(url).then(({status, text}) => {
+				if (status >= 200 && status < 300 && text && text.indexOf('#EXTM3U') !== -1) {
 					resolve(true);
 					return;
 				}
@@ -487,6 +534,62 @@ export const waitForHlsManifest = (url, options = {}) => {
 		};
 		poll();
 	});
+};
+
+const resolveHlsUri = (uri, base) => {
+	try {
+		return new URL(uri, base).href;
+	} catch (e) {
+		return null;
+	}
+};
+
+const firstVariantUri = (playlist, base) => {
+	const lines = String(playlist || '').split(/\r?\n/);
+	const at = lines.findIndex((line) => line.trim().indexOf('#EXT-X-STREAM-INF') === 0);
+	if (at === -1) return null;
+	for (let i = at + 1; i < lines.length; i++) {
+		const line = lines[i].trim();
+		if (!line) continue;
+		if (line.charAt(0) !== '#') return resolveHlsUri(line, base);
+	}
+	return null;
+};
+
+const mapUri = (playlist, base) => {
+	const text = String(playlist || '');
+	const match = /#EXT-X-MAP:[^\r\n]*?URI="([^"]+)"/i.exec(text) || /#EXT-X-MAP:[^\r\n]*?URI=([^,\s]+)/i.exec(text);
+	if (!match) return null;
+	return resolveHlsUri(match[1], base);
+};
+
+// Asks for the fMP4 init segment a transcode playlist names. The server starts ffmpeg on that
+// request and answers with an HTTP error when the transcode can't start, while AVPlay would retry
+// the same init segment every second until prepare times out. Only a definite HTTP error is
+// reported; a timeout or network failure is left for AVPlay, since the transcode may be slow.
+export const probeHlsTranscode = async (url, options = {}) => {
+	const timeoutMs = options.timeoutMs || 5000;
+	const master = await fetchHlsText(url, timeoutMs);
+	if (master.status >= 400) return {failed: true, status: master.status};
+	if (master.status < 200 || master.status >= 300 || master.text.indexOf('#EXTM3U') === -1) {
+		return {failed: false, status: master.status};
+	}
+
+	let mediaUrl = url;
+	let mediaText = master.text;
+	const variant = firstVariantUri(master.text, url);
+	if (variant) {
+		const variantRes = await fetchHlsText(variant, timeoutMs);
+		if (variantRes.status >= 400) return {failed: true, status: variantRes.status};
+		if (variantRes.status < 200 || variantRes.status >= 300) return {failed: false, status: variantRes.status};
+		mediaUrl = variant;
+		mediaText = variantRes.text;
+	}
+
+	const initUri = mapUri(mediaText, mediaUrl);
+	if (!initUri) return {failed: false};
+	const status = await fetchHlsStatus(initUri, timeoutMs);
+	return {failed: status >= 400, status};
 };
 
 export const avplayPrepare = () => {

@@ -490,6 +490,34 @@ for (const mustApply of [true, false]) {
   assert.deepEqual(named('audioMismatch'), mustApply ? [['audioMismatch', 2]] : [])
   await engine.stop()
 }
+// Tizen: a failed fMP4 HLS transcode is caught by its init segment before AVPlay opens, so AVPlay
+// doesn't retry the failing request until prepare times out.
+{
+  const av = makeAvplay()
+  globalThis.webapis = { avplay: av }
+  const realFetch = globalThis.fetch
+  const requested = []
+  const reply = (status, body = '') => ({ ok: status >= 200 && status < 300, status, text: async () => body })
+  globalThis.fetch = async (url) => {
+    const target = String(url)
+    requested.push(target)
+    if (target.endsWith('/master.m3u8')) return reply(200, '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nmain.m3u8\n')
+    if (target.endsWith('/main.m3u8')) return reply(200, '#EXTM3U\n#EXT-X-MAP:URI="hls1/main/-1.mp4"\n#EXTINF:6,\n0.mp4\n')
+    if (target.includes('-1.mp4')) return reply(500)
+    return reply(404)
+  }
+  try {
+    await assert.rejects(
+      engine.open({ url: 'http://s/master.m3u8', playMethod: 'Transcode', mediaSource: {} }),
+      /HLS transcode failed \(500\)/
+    )
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  assert.equal(av.calls.some((c) => c[0] === 'open'), false, 'AVPlay never opens the failed transcode')
+  assert.equal(requested.filter((u) => u.includes('-1.mp4')).length, 1, 'the probe requests the init segment once')
+  await engine.stop()
+}
 // webOS: the <video> path.
 globalThis.__platform = 'webos'
 const makeVideo = (audioTracks) => {

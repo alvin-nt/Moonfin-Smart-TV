@@ -70,6 +70,12 @@ assert.equal(tz({ playMethod: 'Transcode', videoCopied: true }), 'transcode')
 assert.equal(tz({ playMethod: 'Transcode', videoCopied: true, played: true }), 'transcode')
 assert.equal(tz({ playMethod: 'Transcode', videoCopied: true, triedTranscode: true }), 'fail')
 assert.equal(tz({ playMethod: 'Transcode', videoCopied: false }), 'fail')
+// A failed AV1 encode gets one retry with the AV1 profile left out, so the server encodes HEVC/H.264.
+assert.equal(tz({ playMethod: 'Transcode', av1Encoded: true }), 'transcode')
+assert.equal(tz({ playMethod: 'Transcode', av1Encoded: true, played: true }), 'transcode')
+assert.equal(tz({ stalled: true, playMethod: 'Transcode', av1Encoded: true }), 'transcode')
+assert.equal(tz({ playMethod: 'Transcode', av1Encoded: true, triedTranscode: true }), 'fail')
+assert.equal(tz({ playMethod: 'Transcode', av1Encoded: false }), 'fail')
 // A stalled direct stream skips the reconnect and the reopen.
 assert.equal(tz({ stalled: true, played: true, canReconnect: true }), 'transcode')
 assert.equal(tz({ stalled: true, played: true, triedTranscode: true }), 'reopen')

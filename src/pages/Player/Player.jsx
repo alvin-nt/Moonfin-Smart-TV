@@ -75,7 +75,7 @@ import { isKidsMode } from '../../utils/kidsMode.js'
 import { languageOwnName } from '../Settings/settingsOptions.js'
 import { shouldAskStillWatching } from '../../utils/stillWatching.js'
 import { buildPlaybackInfo } from '../../utils/playbackInfo.js'
-import { isHdrOutput, isVideoCopiedTranscode } from '../../utils/videoRange.js'
+import { isHdrOutput, isVideoCopiedTranscode, isAv1EncodedTranscode } from '../../utils/videoRange.js'
 import { canBrowseEpisodes } from '../../utils/episodeBrowser.js'
 import { audioTrackDetail, numberedTrackName, sortSubtitleStreams, subtitleTrackDetail } from '../../utils/trackLabels.js'
 import { getItemSecondarySubtitlePref, saveSecondarySubtitlePref, saveSubtitlePref, saveAudioPref } from '../../services/subtitlePrefs.js'
@@ -810,11 +810,12 @@ export default function Player(props) {
         await openInfo(info, startTicks / TICKS, startTracks(info, choice))
       } catch (e) {
         // AVPlay refusing a stream at prepare rejects here and never reaches onerror, so the transcode
-        // fallback runs from here. A remux that only copied the video hasn't tried an encode yet, so it
-        // gets the fallback too.
+        // fallback runs from here. A remux that only copied the video hasn't tried an encode yet, and a
+        // failed AV1 encode retries without the AV1 profile, so they get the fallback too.
         const remuxing = info.playMethod === PM.Transcode && isVideoCopiedTranscode(info.mediaSource)
-        if (gone || mine !== my.startGen || s.isLive || s.preroll || (info.playMethod === PM.Transcode && !remuxing)) throw e
-        serverLogger.playback('Playback: stream rejected at prepare, falling back to transcode', { playMethod: info.playMethod, videoCopied: remuxing, error: String((e && e.message) || e) })
+        const av1Encoded = info.playMethod === PM.Transcode && isAv1EncodedTranscode(info.mediaSource)
+        if (gone || mine !== my.startGen || s.isLive || s.preroll || (info.playMethod === PM.Transcode && !remuxing && !av1Encoded)) throw e
+        serverLogger.playback('Playback: stream rejected at prepare, falling back to transcode', { playMethod: info.playMethod, videoCopied: remuxing, av1Encoded, error: String((e && e.message) || e) })
         my.triedTranscode = true
         engine.release()
         const chosenAudio = my.startAudio != null ? my.startAudio : info.selectedAudioStreamIndex
@@ -3069,6 +3070,7 @@ export default function Player(props) {
       audioOnly: !!source && !(source.MediaStreams || []).some((x) => x.Type === 'Video'),
       playMethod: info.playMethod,
       videoCopied: isVideoCopiedTranscode(source),
+      av1Encoded: isAv1EncodedTranscode(source),
       triedTranscode: my.triedTranscode,
       forceHlsJs: my.forceHlsJs,
       hlsRetries: my.hlsRetries,

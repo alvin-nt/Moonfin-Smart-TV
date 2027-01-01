@@ -8,7 +8,7 @@ import {serverLogger} from './serverLogger';
 import {TEXT_SUBTITLE_CODECS, isAssSubtitleCodec, isPgsSubtitleCodec, isBurnInSubtitleCodec, isInBandSubtitleTrack, isEmbedDeliveredText, isMatroskaContainer} from '../utils/subtitleCodecs';
 import {applyProfileTuning, preferMpegTsHlsForLive, transcodableAudioCodecOf, transcodesAudioCodec} from '../utils/deviceProfileTuning';
 import {findNextInSeason, findNextSeason, firstPlayableEpisode} from '../utils/nextEpisode';
-import {isVideoCopiedTranscode, videoRangeTypeOf} from '../utils/videoRange';
+import {isVideoCopiedTranscode, isAv1EncodedTranscode, videoRangeTypeOf} from '../utils/videoRange';
 import {getVolumeState, lastVolumeState} from './systemVolume';
 import {loadShellBridge} from './shellBridge';
 import {linkBitrate} from './linkBitrate';
@@ -48,6 +48,11 @@ const withoutAv1Transcode = (profiles) => profiles?.map((profile) => {
 	if (kept.length === codecs.length) return profile;
 	return kept.length ? {...profile, VideoCodec: kept.join(',')} : null;
 }).filter(Boolean);
+
+const offersAv1Transcode = (profile) => (profile?.TranscodingProfiles || []).some((entry) => {
+	if (typeof entry?.VideoCodec !== 'string') return false;
+	return entry.VideoCodec.split(',').some((codec) => ['av1', 'av01'].includes(codec.trim().toLowerCase()));
+});
 
 // Plex can't take a track out of a file, so on Plex a track the TV can't read from the file it plays only shows burned
 // into a transcode. Tizen's player reads every embedded track itself except dvd and dvb bitmaps, and PGS with its
@@ -943,6 +948,15 @@ export const getPlaybackInfo = async (itemId, options = {}) => {
 	if (autoBitrate && !options.linkCappedBitrate && playMethod === PlayMethod.Transcode && !mediaSource.LiveStreamId) {
 		const measured = await autoMaxBitrate(capabilities, creds, !currentSession, api);
 		if (measured !== maxBitrate) return getPlaybackInfo(itemId, {...options, linkCappedBitrate: measured});
+	}
+
+	// The AV1-only fMP4 HLS profile is there to copy AV1 into fMP4, not to encode it: when the
+	// server has to re-encode the video into AV1 it picks that profile and dies on a server with
+	// no AV1 encoder, while the TS hevc,h264 profile would encode HEVC or H.264. Ask again once
+	// without the AV1 profile and keep it out for the rest of the item.
+	if (!av1Refused && isAv1EncodedTranscode(mediaSource) && offersAv1Transcode(deviceProfile)) {
+		serverLogger.playback('Playback: AV1 video would be encoded to AV1, retrying with the TS transcode profile', {itemId});
+		return getPlaybackInfo(itemId, {...options, av1Refused: true});
 	}
 
 	const itemAudio = options.item?.MediaType === 'Audio' || options.item?.Type === 'Audio';

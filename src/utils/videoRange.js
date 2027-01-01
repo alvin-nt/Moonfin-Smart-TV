@@ -168,6 +168,17 @@ export const isVideoCopiedTranscode = (mediaSource) => {
 	return true;
 };
 
+// A transcode that encodes the video to AV1 rather than copying it. The AV1-only fMP4 HLS
+// profile exists for copying AV1 into fMP4; a server that picks it to encode fails when it has
+// no AV1 encoder (or when its AV1 encoder can't handle the source), and HEVC/H.264 in TS is the
+// profile the TV prefers instead.
+export const isAv1EncodedTranscode = (mediaSource) => {
+	if (!mediaSource || isVideoCopiedTranscode(mediaSource)) return false;
+	const params = transcodeParams(mediaSource.TranscodingUrl);
+	const codecs = String(params.videocodec || '').toLowerCase().split(',').map((codec) => codec.trim()).filter(Boolean);
+	return codecs.some((codec) => codec === 'av1' || codec === 'av01');
+};
+
 // What reaches the screen, not what sits on disk. A video transcode drops the HDR metadata,
 // so an HDR source arrives as SDR and wants the SDR style, while an audio-only remux keeps HDR.
 export const isHdrOutput = (mediaSource, isTranscoding) => {
