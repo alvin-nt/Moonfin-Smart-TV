@@ -21,20 +21,20 @@ export const errorStep = (c) => {
   const transcoding = c.playMethod === 'Transcode'
   // A remux that copied the video hasn't encoded it yet, so a real transcode can still fix it.
   const remuxing = transcoding && c.videoCopied === true
-  // A failed AV1 encode can retry once without the AV1 transcoding profile, so the server encodes
-  // HEVC or H.264 instead.
-  const av1Encoded = transcoding && !remuxing && c.av1Encoded === true
+  // A failed AV1 encode or any AV1 transcode can retry once without the AV1 transcoding profile,
+  // so the server encodes HEVC or H.264 instead.
+  const av1Retry = transcoding && !remuxing && (c.av1Encoded === true || c.av1Source === true)
   if (c.tizen) {
     // A direct stream or a video-copied remux that stalled would stall again at the same spot, so it goes
     // straight to the transcode.
-    if (c.stalled && !c.triedTranscode && (!transcoding || remuxing || av1Encoded)) return { step: 'transcode', message: TIZEN_FAILED }
+    if (c.stalled && !c.triedTranscode && (!transcoding || remuxing || av1Retry)) return { step: 'transcode', message: TIZEN_FAILED }
     // A file the set can't play isn't the connection's fault.
     if (!c.paused && c.canReconnect && (c.reconnecting || (c.played && !/NOT_SUPPORTED/.test(c.type || '')))) return { step: 'reconnect' }
     if (c.liveEngaged) return { step: 'recover' }
     if (c.skipTo) return { step: 'skip' }
     // Sitting paused long enough kills the pipeline, and nothing about such a stream is unplayable.
     if (c.played && !c.reopened && !transcoding) return { step: 'reopen', message: TIZEN_FAILED }
-    if (!c.triedTranscode && (!transcoding || remuxing || av1Encoded)) return { step: 'transcode', message: TIZEN_FAILED }
+    if (!c.triedTranscode && (!transcoding || remuxing || av1Retry)) return { step: 'transcode', message: TIZEN_FAILED }
     return { step: 'fail', message: TIZEN_FAILED }
   }
   if (!c.paused && c.canReconnect && (c.reconnecting || c.code === 2 || (c.code === 4 && c.played))) return { step: 'reconnect' }

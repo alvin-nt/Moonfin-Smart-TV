@@ -75,7 +75,7 @@ import { isKidsMode } from '../../utils/kidsMode.js'
 import { languageOwnName } from '../Settings/settingsOptions.js'
 import { shouldAskStillWatching } from '../../utils/stillWatching.js'
 import { buildPlaybackInfo } from '../../utils/playbackInfo.js'
-import { isHdrOutput, isVideoCopiedTranscode, isAv1EncodedTranscode } from '../../utils/videoRange.js'
+import { isHdrOutput, isVideoCopiedTranscode, isAv1EncodedTranscode, isAv1VideoSource } from '../../utils/videoRange.js'
 import { canBrowseEpisodes } from '../../utils/episodeBrowser.js'
 import { audioTrackDetail, numberedTrackName, sortSubtitleStreams, subtitleTrackDetail } from '../../utils/trackLabels.js'
 import { getItemSecondarySubtitlePref, saveSecondarySubtitlePref, saveSubtitlePref, saveAudioPref } from '../../services/subtitlePrefs.js'
@@ -814,8 +814,9 @@ export default function Player(props) {
         // failed AV1 encode retries without the AV1 profile, so they get the fallback too.
         const remuxing = info.playMethod === PM.Transcode && isVideoCopiedTranscode(info.mediaSource)
         const av1Encoded = info.playMethod === PM.Transcode && isAv1EncodedTranscode(info.mediaSource)
-        if (gone || mine !== my.startGen || s.isLive || s.preroll || (info.playMethod === PM.Transcode && !remuxing && !av1Encoded)) throw e
-        serverLogger.playback('Playback: stream rejected at prepare, falling back to transcode', { playMethod: info.playMethod, videoCopied: remuxing, av1Encoded, error: String((e && e.message) || e) })
+        const av1Source = info.playMethod === PM.Transcode && isAv1VideoSource(info.mediaSource)
+        if (gone || mine !== my.startGen || s.isLive || s.preroll || (info.playMethod === PM.Transcode && !remuxing && !av1Encoded && !av1Source)) throw e
+        serverLogger.playback('Playback: stream rejected at prepare, falling back to transcode', { playMethod: info.playMethod, videoCopied: remuxing, av1Encoded, av1Source, error: String((e && e.message) || e) })
         my.triedTranscode = true
         engine.release()
         const chosenAudio = my.startAudio != null ? my.startAudio : info.selectedAudioStreamIndex
@@ -828,6 +829,7 @@ export default function Player(props) {
           enableTranscoding: true,
           forceDirectPlay: false,
           ...(remuxing ? { allowVideoStreamCopy: false } : null),
+          ...(av1Encoded || av1Source ? { av1Refused: true } : null),
         })
         if (gone || mine !== my.startGen) return
         if (!fallback || !fallback.url) throw e
@@ -937,6 +939,9 @@ export default function Player(props) {
       selectedAudioStreamIndex: info.selectedAudioStreamIndex,
       audioStreams: (info.audioStreams || []).map(describeAudioStream),
       subtitleStreams: (info.subtitleStreams || []).map(describeSubtitleStream),
+      videoCopied: isVideoCopiedTranscode(info.mediaSource),
+      av1Encoded: isAv1EncodedTranscode(info.mediaSource),
+      av1Source: isAv1VideoSource(info.mediaSource),
     })
     s.soundWait = false
     chooseHostPlayer(session)
@@ -3071,6 +3076,7 @@ export default function Player(props) {
       playMethod: info.playMethod,
       videoCopied: isVideoCopiedTranscode(source),
       av1Encoded: isAv1EncodedTranscode(source),
+      av1Source: isAv1VideoSource(source),
       triedTranscode: my.triedTranscode,
       forceHlsJs: my.forceHlsJs,
       hlsRetries: my.hlsRetries,
@@ -3093,6 +3099,9 @@ export default function Player(props) {
       kind: err.kind,
       step: step.step,
       playMethod: info.playMethod,
+      videoCopied: isVideoCopiedTranscode(source),
+      av1Encoded: isAv1EncodedTranscode(source),
+      av1Source: isAv1VideoSource(source),
       position: my.pos,
     })
     // An Xbox WebView that won't open an HEVC file says so, and the profile remembers it.
@@ -3134,7 +3143,9 @@ export default function Player(props) {
     const openGen = my.openGen
     const audioIndex = my.audioIndex
     const current = playback.getCurrentSession()
-    const failedVideoCopied = current?.playMethod === playback.PlayMethod.Transcode && isVideoCopiedTranscode(current.mediaSource || (my.info && my.info.mediaSource))
+    const failedSource = current?.mediaSource || (my.info && my.info.mediaSource)
+    const failedVideoCopied = current?.playMethod === playback.PlayMethod.Transcode && isVideoCopiedTranscode(failedSource)
+    const failedAv1Transcode = current?.playMethod === playback.PlayMethod.Transcode && isAv1VideoSource(failedSource)
     if (!h264) my.triedTranscode = true
     const at = my.pos
     const st = settings.all()
@@ -3155,10 +3166,11 @@ export default function Player(props) {
       item: my.item,
       isLiveTV: s.isLive,
       stereoUpmixEnabled: st.stereoUpmixEnabled,
-      ...(my.av1RefusedFor === s.itemId ? { av1Refused: true } : null),
+      ...(my.av1RefusedFor === s.itemId || failedAv1Transcode ? { av1Refused: true } : null),
       isCurrent: () => !gone && mine === my.startGen,
     })
     if (gone || mine !== my.startGen || openGen !== my.openGen || audioIndex !== my.audioIndex || !info || !info.url) return false
+    if (failedAv1Transcode) my.av1RefusedFor = s.itemId
     if (h264) my.forceHlsJs = true
     // A transcode carries no embedded tracks, so a native subtitle is drawn here from now on.
     if (my.nativeSub) {

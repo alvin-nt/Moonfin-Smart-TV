@@ -416,9 +416,12 @@ export const getJellyfinDeviceProfile = async (options = {}) => {
 		});
 	}
 
-	// fMP4 HLS is only for AV1 passthrough since TS can't carry AV1. HEVC and H.264 use TS
-	// because copying HEVC, especially Dolby Vision, into fMP4 HLS fails on several Tizen
-	// firmwares, so they must not match the fMP4 profile.
+	// HEVC and H.264 use TS because copying them, especially Dolby Vision, into fMP4 HLS fails
+	// on several Tizen firmwares. AV1 has no transcoding profile either: Jellyfin can't tell a
+	// copy-only fMP4 profile from a transcode profile, so whenever an AV1 file needs transcoding
+	// (bitrate, HDR, subtitles, 8K) the server picks AV1 and asks for an AV1 encoder it may not
+	// have (av1_nvenc fails with exit 218 on Ampere), instead of encoding HEVC/H.264 in TS. AV1
+	// still direct plays from MKV/MP4; only transcodes take the TS profile.
 	const isOldTizen = caps.tizenVersion < 6;
 	// Sets before Tizen 6 play E-AC3 copied into a stream from the server with no sound, so
 	// the server converts it to AC3 for them.
@@ -454,26 +457,6 @@ export const getJellyfinDeviceProfile = async (options = {}) => {
 			Protocol: 'http'
 		}
 	);
-
-	// Jellyfin ranks the profiles, and a profile that can copy the video beats one that encodes it, so
-	// for an AV1 source this profile copies the AV1 into fMP4 HLS instead of encoding. Tizen versions
-	// before 6.5 (M7 smart monitors among them) refuse AV1 in fMP4 HLS, so those sets leave this
-	// profile out and the TS profile above has the server encode the video instead. The AV1 profile
-	// also has to sit after the TS profile for servers that can't encode AV1: it offers only AV1, so
-	// a server would fail on it.
-	if (caps.av1 && caps.tizenVersion >= 6.5) {
-		transcodingProfiles.push({
-			Container: 'mp4',
-			Type: 'Video',
-			AudioCodec: tsAudio,
-			VideoCodec: 'av1',
-			Context: 'Streaming',
-			Protocol: 'hls',
-			MaxAudioChannels: maxAudioChannels,
-			MinSegments: '2',
-			SegmentLength: '6'
-		});
-	}
 
 	// The H.264 levels in Samsung's spec tables
 	const h264Level = caps.uhd ? '51' : (caps.modelYear >= 2020 ? '42' : '41');

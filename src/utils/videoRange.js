@@ -168,6 +168,10 @@ export const isVideoCopiedTranscode = (mediaSource) => {
 	return true;
 };
 
+export const isAv1VideoSource = (mediaSource) =>
+	(mediaSource?.MediaStreams || []).some((stream) =>
+		stream?.Type === 'Video' && ['av1', 'av01'].includes(String(stream?.Codec || '').toLowerCase()));
+
 // A transcode that encodes the video to AV1 rather than copying it. The AV1-only fMP4 HLS
 // profile exists for copying AV1 into fMP4; a server that picks it to encode fails when it has
 // no AV1 encoder (or when its AV1 encoder can't handle the source), and HEVC/H.264 in TS is the

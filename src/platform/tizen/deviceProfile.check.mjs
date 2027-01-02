@@ -37,29 +37,27 @@ const env = ({ tizenVersion, model = 'LS43BM702UEXXD' }) => {
 const { clearCapabilitiesCache, getDeviceCapabilities, getJellyfinDeviceProfile } = await import('./deviceProfile.js')
 const transcodedCodecs = (profile) => profile.TranscodingProfiles.map((entry) => entry.VideoCodec)
 
-// Tizen 6 before 6.5 (the M7 smart monitors report 6.0): AV1 still direct plays, but an AV1
-// transcode must not be copied into fMP4 HLS, since AVPlay rejects that stream. The TS profile
-// has the server encode it instead.
-env({ tizenVersion: 6 })
-clearCapabilitiesCache()
-assert.equal((await getDeviceCapabilities()).av1, true)
-let profile = await getJellyfinDeviceProfile()
-assert.ok(profile.DirectPlayProfiles.some((entry) => entry.VideoCodec?.split(',').includes('av1')))
-assert.ok(!profile.TranscodingProfiles.some((entry) => entry.Container === 'mp4'))
-assert.ok(transcodedCodecs(profile).includes('hevc,h264'))
-
-// Tizen 6.5 and later keep the AV1 fMP4 HLS profile so an audio-only remux can copy the video.
-env({ tizenVersion: 6.5, model: 'QN55S95BAFXZA' })
-clearCapabilitiesCache()
-assert.equal((await getDeviceCapabilities()).av1, true)
-profile = await getJellyfinDeviceProfile()
-assert.ok(profile.TranscodingProfiles.some((entry) => entry.Container === 'mp4' && entry.VideoCodec === 'av1'))
-// AV1 levels are ffprobe's raw seq_level_idx (5.3 = 15, 7.3 = 23, reserved 31), not a decoder
-// limit: a 4K level 31 file direct plays, so only the bit-depth condition stays.
-const av1Profile = profile.CodecProfiles.find((entry) => entry.Codec === 'av1')
-assert.ok(av1Profile)
-assert.equal(av1Profile.Conditions.some((condition) => condition.Property === 'VideoLevel'), false)
-assert.deepEqual(
-	av1Profile.Conditions.filter((condition) => condition.Property === 'VideoBitDepth').map((condition) => condition.Value),
-	['10']
-)
+// AV1 direct plays from MKV/MP4 on every Tizen version that supports it, but no AV1 transcoding
+// profile is offered. Jellyfin can't keep an AV1-only profile to copying, so any needed transcode
+// would ask for an AV1 encoder (failing on servers without one) or send AV1 in fMP4 HLS; the TS
+// hevc,h264 profile has the server encode the video instead.
+for (const tizenVersion of [6, 6.5, 8]) {
+	env({ tizenVersion, model: tizenVersion === 6.5 ? 'QN55S95BAFXZA' : 'LS43BM702UEXXD' })
+	clearCapabilitiesCache()
+	assert.equal((await getDeviceCapabilities()).av1, true)
+	const profile = await getJellyfinDeviceProfile()
+	assert.ok(profile.DirectPlayProfiles.some((entry) => entry.VideoCodec?.split(',').includes('av1')))
+	assert.equal(transcodedCodecs(profile).some((codec) => /\bav1\b/.test(codec)), false)
+	assert.ok(!profile.TranscodingProfiles.some((entry) => entry.Container === 'mp4'))
+	assert.ok(transcodedCodecs(profile).includes('hevc,h264'))
+	if (tizenVersion !== 6.5) continue
+	// AV1 levels are ffprobe's raw seq_level_idx (5.3 = 15, 7.3 = 23, reserved 31), not a decoder
+	// limit: a 4K level 31 file direct plays, so only the bit-depth condition stays.
+	const av1Profile = profile.CodecProfiles.find((entry) => entry.Codec === 'av1')
+	assert.ok(av1Profile)
+	assert.equal(av1Profile.Conditions.some((condition) => condition.Property === 'VideoLevel'), false)
+	assert.deepEqual(
+		av1Profile.Conditions.filter((condition) => condition.Property === 'VideoBitDepth').map((condition) => condition.Value),
+		['10']
+	)
+}

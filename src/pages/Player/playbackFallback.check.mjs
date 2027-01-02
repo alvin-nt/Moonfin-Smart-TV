@@ -76,6 +76,12 @@ assert.equal(tz({ playMethod: 'Transcode', av1Encoded: true, played: true }), 't
 assert.equal(tz({ stalled: true, playMethod: 'Transcode', av1Encoded: true }), 'transcode')
 assert.equal(tz({ playMethod: 'Transcode', av1Encoded: true, triedTranscode: true }), 'fail')
 assert.equal(tz({ playMethod: 'Transcode', av1Encoded: false }), 'fail')
+// If the target codec can't be read from the response, an AV1 source still gets that one retry.
+assert.equal(tz({ playMethod: 'Transcode', av1Source: true }), 'transcode')
+assert.equal(tz({ playMethod: 'Transcode', av1Source: true, played: true }), 'transcode')
+assert.equal(tz({ stalled: true, playMethod: 'Transcode', av1Source: true }), 'transcode')
+assert.equal(tz({ playMethod: 'Transcode', av1Source: true, triedTranscode: true }), 'fail')
+assert.equal(tz({ playMethod: 'Transcode', av1Source: false }), 'fail')
 // A stalled direct stream skips the reconnect and the reopen.
 assert.equal(tz({ stalled: true, played: true, canReconnect: true }), 'transcode')
 assert.equal(tz({ stalled: true, played: true, triedTranscode: true }), 'reopen')

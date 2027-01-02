@@ -8,7 +8,7 @@ import {serverLogger} from './serverLogger';
 import {TEXT_SUBTITLE_CODECS, isAssSubtitleCodec, isPgsSubtitleCodec, isBurnInSubtitleCodec, isInBandSubtitleTrack, isEmbedDeliveredText, isMatroskaContainer} from '../utils/subtitleCodecs';
 import {applyProfileTuning, preferMpegTsHlsForLive, transcodableAudioCodecOf, transcodesAudioCodec} from '../utils/deviceProfileTuning';
 import {findNextInSeason, findNextSeason, firstPlayableEpisode} from '../utils/nextEpisode';
-import {isVideoCopiedTranscode, isAv1EncodedTranscode, videoRangeTypeOf} from '../utils/videoRange';
+import {isVideoCopiedTranscode, isAv1EncodedTranscode, isAv1VideoSource, videoRangeTypeOf} from '../utils/videoRange';
 import {getVolumeState, lastVolumeState} from './systemVolume';
 import {loadShellBridge} from './shellBridge';
 import {linkBitrate} from './linkBitrate';
@@ -38,9 +38,6 @@ const isHlsTranscode = (url, mediaSource, serverType) => url.includes('/master.m
 
 // An AV1 source the set refused must not be copied into a transcode profile again: the server would
 // copy the same AV1 into fMP4 HLS instead of encoding the video, which is what failed.
-const hasAv1Video = (mediaSource) =>
-	(mediaSource?.MediaStreams || []).some((s) => s?.Type === 'Video' && ['av1', 'av01'].includes(String(s?.Codec || '').toLowerCase()));
-
 const withoutAv1Transcode = (profiles) => profiles?.map((profile) => {
 	if (typeof profile?.VideoCodec !== 'string') return profile;
 	const codecs = profile.VideoCodec.split(',').map((codec) => codec.trim()).filter(Boolean);
@@ -656,7 +653,7 @@ export const getPlaybackInfo = async (itemId, options = {}) => {
 	// out a fallback from AV1 the TV refused too, since the server would only copy that AV1 into it.
 	// A refusal is only recorded for the rest of the item when the failed stream was that AV1 copy
 	// remux, so an unrelated direct-route refusal doesn't disable a working AV1 transcode profile later.
-	const av1Source = hasAv1Video(playing?.mediaSource) || hasAv1Video(chosenSource) || hasAv1Video(options.mediaSource);
+	const av1Source = isAv1VideoSource(playing?.mediaSource) || isAv1VideoSource(chosenSource) || isAv1VideoSource(options.mediaSource);
 	const refusedVideoCopy = directRefused && playing?.playMethod === PlayMethod.Transcode && !!playing?.mediaSource && isVideoCopiedTranscode(playing.mediaSource);
 	const videoCopyRefused = options.allowVideoStreamCopy === false || refusedVideoCopy || playing?.videoCopyRefused === true;
 	const refusedAv1Remux = refusedVideoCopy && av1Source;

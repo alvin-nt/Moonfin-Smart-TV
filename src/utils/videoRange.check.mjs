@@ -1,7 +1,7 @@
 // Self-check of HDR output detection across direct play, audio-only remuxes and video transcodes:
 //   node src/utils/videoRange.check.mjs
 import assert from 'node:assert/strict'
-import { isHdrOutput, isVideoCopiedTranscode, isAv1EncodedTranscode } from './videoRange.js'
+import { isHdrOutput, isVideoCopiedTranscode, isAv1EncodedTranscode, isAv1VideoSource } from './videoRange.js'
 
 const dvStream = {
 	Type: 'Video',
@@ -74,5 +74,9 @@ assert.equal(isAv1EncodedTranscode(source(av1Stream, {
 })), false, 'an HEVC/H.264 transcode is not an AV1 encode')
 assert.equal(isAv1EncodedTranscode(source(av1Stream, {IsVideoDirect: false, TranscodingUrl: '/video/:/transcode/universal/start.m3u8?VideoCodec=av1'})), true)
 assert.equal(isAv1EncodedTranscode(source(av1Stream)), false, 'a transcode with no URL is not flagged')
+assert.equal(isAv1VideoSource(source(av1Stream)), true)
+assert.equal(isAv1VideoSource(source({Type: 'Video', Codec: 'AV01'})), true)
+assert.equal(isAv1VideoSource(source({Type: 'Video', Codec: 'hevc'})), false)
+assert.equal(isAv1VideoSource({MediaStreams: [{Type: 'Audio', Codec: 'av1'}]}), false)
 
 console.log('videoRange ok')
